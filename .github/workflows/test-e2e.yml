@@ -9,11 +9,13 @@ on:
 
 jobs:
   test:
-    name: Run on Ubuntu with k8s v${{ matrix.k8s_version }}
-    runs-on: ubuntu-latest
+    name: Run on Ubuntu with k8s v${{ matrix.k8s_version }}${{ matrix.arch == 'arm64' && ' (arm64)' || '' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     if: '!contains(github.event.pull_request.labels.*.name, ''skip-ci'')'
     strategy:
       matrix:
+        arch:
+          - amd64
         k8s_version:
           - "1.28"
           - "1.29"
@@ -23,6 +25,9 @@ jobs:
           - "1.33"
           - "1.34"
           - "1.35"
+        include:
+          - arch: arm64
+            k8s_version: "1.35"
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
