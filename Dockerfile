@@ -1,7 +1,5 @@
 # Build the manager binary
-FROM docker.io/golang:1.26 AS builder
-ARG TARGETOS
-ARG TARGETARCH
+FROM --platform=$BUILDPLATFORM docker.io/golang:1.26 AS builder
 
 WORKDIR /workspace
 # Copy the Go Modules manifests
@@ -14,6 +12,8 @@ RUN go mod download
 # the VCS tag. A partial copy leaves tracked files missing and marks the build dirty.
 COPY . .
 RUN git config --global --add safe.directory /workspace
+ARG TARGETOS
+ARG TARGETARCH
 
 # Build
 # the GOARCH has not a default value to allow the binary be built according to the host where the command

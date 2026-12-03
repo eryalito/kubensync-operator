@@ -42,7 +42,7 @@ jobs:
 
       - name: Build operator
         run: |
-          IMG=ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }} make docker-build docker-push
+          IMG=ghcr.io/${{ github.repository }}:${{ steps.version.outputs.VERSION }} make docker-buildx
 
       - name: Install Helm
         uses: azure/setup-helm@v5

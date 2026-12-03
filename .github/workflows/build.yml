@@ -1,0 +1,20 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - master
+      - 'v*'
+  pull_request:
+
+jobs:
+  multiarch:
+    name: Build multi-arch image
+    runs-on: ubuntu-latest
+    if: '!contains(github.event.pull_request.labels.*.name, ''skip-ci'')'
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Build image for all platforms
+        run: make docker-buildx BUILDX_FLAGS=

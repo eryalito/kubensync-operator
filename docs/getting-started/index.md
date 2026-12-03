@@ -5,6 +5,7 @@
 Before deploying the kubensync operator, ensure you have the following prerequisites:
 
 - Kubernetes cluster up and running.
+- Nodes running `linux/amd64`, `linux/arm64` or `linux/arm/v7` (multi-arch images are published starting with v0.16.0).
 - `kubectl` CLI tool configured to access your cluster.
 - `helm` CLI tool installed (if you choose to deploy using Helm).
 - `cluster-admin` privileges.
