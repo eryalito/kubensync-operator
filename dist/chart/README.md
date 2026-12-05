@@ -53,6 +53,7 @@ A Helm chart to distribute the kubensync operator.
 | metrics.enable | bool | `true` |  |
 | networkPolicy.enable | bool | `false` |  |
 | prometheus.enable | bool | `false` |  |
+| prometheus.labels | object | `{}` | Extra labels for the ServiceMonitor, e.g. `release: kube-prometheus-stack` so the Prometheus `serviceMonitorSelector` matches it. |
 | rbac.admin | bool | `true` | This options determines if the operator should be granted cluster-admin permissions. By default is enabled for quick setup, but should be disabled and replaced with custom permissions. |
 | rbac.enable | bool | `true` |  |
 

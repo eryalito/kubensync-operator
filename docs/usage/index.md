@@ -141,6 +141,8 @@ You can inspect the full condition with:
 kubectl get mr managedresource-sample -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
 ```
 
+To follow the status of every `ManagedResource` over time and alert when one fails, see [Monitoring](../monitoring/index.md).
+
 ## Examples
 
 Check out some real-world use cases of kubensync in the [examples](../examples/index.md) section.

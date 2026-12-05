@@ -8,6 +8,7 @@ nav:
   - Home: index.md
   - Getting Started: getting-started/index.md
   - Usage: usage/index.md
+  - Monitoring: monitoring/index.md
   - Reference:
       - Overview: reference/index.md
       - Selectors: reference/selectors.md

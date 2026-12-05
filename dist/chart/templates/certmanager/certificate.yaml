@@ -27,7 +27,8 @@ spec:
   dnsNames:
     - kubensync.{{ .Release.Namespace }}.svc
     - kubensync.{{ .Release.Namespace }}.svc.cluster.local
-    - kubensync-metrics-service.{{ .Release.Namespace }}.svc
+    - kubensync-controller-manager-metrics-service.{{ .Release.Namespace }}.svc
+    - kubensync-controller-manager-metrics-service.{{ .Release.Namespace }}.svc.cluster.local
   issuerRef:
     kind: Issuer
     name: selfsigned-issuer

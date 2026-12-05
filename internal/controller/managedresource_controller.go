@@ -46,6 +46,7 @@ import (
 
 	automationv1alpha1 "github.com/eryalito/kubensync-operator/api/v1alpha1"
 	"github.com/eryalito/kubensync-operator/internal/kube"
+	"github.com/eryalito/kubensync-operator/internal/metrics"
 	"github.com/eryalito/kubensync-operator/internal/reconciler"
 	"github.com/eryalito/kubensync-operator/internal/watch"
 	corev1 "k8s.io/api/core/v1"
@@ -112,20 +113,22 @@ func (r *ManagedResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	managedResourceController.Info("Reconciling ManagedResource", "name", req.Name)
 	reconciler.Mutex.Lock()
 	defer reconciler.Mutex.Unlock()
+	start := time.Now()
 	// Read from the API server once the lock is held: the namespace controller may have
 	// written this status while we waited, and a cached copy would make the update conflict.
 	mr := &automationv1alpha1.ManagedResource{}
 	err := r.apiReader.Get(ctx, req.NamespacedName, mr)
 	if err != nil {
 		if errors.IsNotFound(err) {
-			r.watches.Remove(req.Name)
+			r.forget(req.Name)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
 	} else if mr.DeletionTimestamp != nil {
-		r.watches.Remove(req.Name)
+		r.forget(req.Name)
 		return ctrl.Result{}, nil
 	}
+	metrics.Track(mr.Name)
 	mapper := kube.NewRESTMapper(r.discoveryClient)
 	// Watch before rendering, so creating a missing data resource triggers the reconcile that fixes it.
 	keys, err := watch.Keys(mr.Spec.Template.Data, mapper)
@@ -135,7 +138,9 @@ func (r *ManagedResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := r.watches.Sync(ctx, mr.Name, keys); err != nil {
 		managedResourceController.Error(err, "Error watching data", "name", mr.Name)
 	}
+	metrics.DataWatches.Set(float64(r.watches.Len()))
 	err = r.reconcileManagedResource(ctx, mr, mapper)
+	metrics.ObserveReconcile(mr.Name, time.Since(start), err)
 	if err != nil {
 		freshMR := &automationv1alpha1.ManagedResource{}
 		if fetchErr := r.apiReader.Get(ctx, req.NamespacedName, freshMR); fetchErr == nil {
@@ -146,11 +151,24 @@ func (r *ManagedResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 				Message:            err.Error(),
 				ObservedGeneration: freshMR.Generation,
 			})
-			_ = r.Status().Update(ctx, freshMR)
+			if updateErr := r.Status().Update(ctx, freshMR); updateErr != nil && !stderrors.As(err, new(statusWriteFailed)) {
+				metrics.ReconcileErrors.WithLabelValues(mr.Name, metrics.StageStatus).Inc()
+			}
 		}
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// statusWriteFailed marks the error of a reconcile whose status write failed and was already counted.
+type statusWriteFailed struct{ error }
+
+func (e statusWriteFailed) Unwrap() error { return e.error }
+
+func (r *ManagedResourceReconciler) forget(name string) {
+	r.watches.Remove(name)
+	metrics.DataWatches.Set(float64(r.watches.Len()))
+	metrics.Forget(name)
 }
 
 func (r *ManagedResourceReconciler) reconcileManagedResource(ctx context.Context, managedresource *automationv1alpha1.ManagedResource, mapper apimeta.RESTMapper) error {
@@ -166,6 +184,7 @@ func (r *ManagedResourceReconciler) reconcileManagedResource(ctx context.Context
 
 	nsList, err = r.listNamespaces(ctx, managedresource)
 	if err != nil {
+		metrics.ReconcileErrors.WithLabelValues(managedresource.Name, metrics.StageNamespaces).Inc()
 		return err
 	}
 
@@ -206,7 +225,8 @@ func (r *ManagedResourceReconciler) reconcileManagedResource(ctx context.Context
 			return updateErr
 		})
 		if err != nil {
-			return err
+			metrics.ReconcileErrors.WithLabelValues(mr.Name, metrics.StageStatus).Inc()
+			return statusWriteFailed{err}
 		}
 		mr.ResourceVersion = toSave.ResourceVersion
 		savedStatus = toSave.Status.DeepCopy()
@@ -241,11 +261,14 @@ func (r *ManagedResourceReconciler) reconcileManagedResource(ctx context.Context
 	// Listed again so namespaces deleted or relabelled during the pass lose their resources in this reconcile.
 	nsList, err = r.listNamespaces(ctx, currentMR)
 	if err != nil {
+		metrics.ReconcileErrors.WithLabelValues(currentMR.Name, metrics.StageNamespaces).Inc()
 		return err
 	}
 	err = rdr.ReconcileMRCreatedResources(ctx, currentMR, nsList.Items)
 	if err != nil {
-		_ = saveStatus(currentMR)
+		if saveStatus(currentMR) != nil {
+			return statusWriteFailed{err}
+		}
 		return err
 	}
 	if len(namespaceErrs) > 0 {

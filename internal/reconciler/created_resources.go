@@ -31,7 +31,7 @@ func (r *Reconciler) ReconcileMRCreatedResources(ctx context.Context, managedRes
 			continue
 		}
 		createdResourcesLogger.Info("Trigger namespace no longer exists or matches, removing resource", "triggerNamespace", createdResource.TriggerNamespace, "resource", createdResource)
-		if !r.deleteTrackedResource(ctx, createdResource) {
+		if !r.deleteTrackedResource(ctx, managedResource.Name, createdResource) {
 			continue
 		}
 		managedResource.Status.CreatedResources = removeResource(managedResource.Status.CreatedResources, createdResource)

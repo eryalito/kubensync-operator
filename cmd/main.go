@@ -33,12 +33,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	automationv1alpha1 "github.com/eryalito/kubensync-operator/api/v1alpha1"
 	"github.com/eryalito/kubensync-operator/internal/controller"
+	"github.com/eryalito/kubensync-operator/internal/metrics"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -87,6 +89,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	if !metrics.TrimGoDebugMetrics(ctrlmetrics.Registry) {
+		setupLog.Info("Exposing go_godebug_ runtime metrics")
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -215,6 +221,8 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Namespaces")
 		os.Exit(1)
 	}
+
+	metrics.Register(ctrlmetrics.Registry, mgr.GetCache(), mgr.Elected())
 
 	if metricsCertWatcher != nil {
 		setupLog.Info("Adding metrics certificate watcher to manager")
