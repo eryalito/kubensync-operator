@@ -134,6 +134,13 @@ func (m *Manager) Sync(ctx context.Context, name string, keys []Key) error {
 	return errors.Join(errs...)
 }
 
+// Len returns the number of objects being watched.
+func (m *Manager) Len() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.watching)
+}
+
 // Remove stops the ManagedResource name from watching anything.
 func (m *Manager) Remove(name string) {
 	m.mu.Lock()

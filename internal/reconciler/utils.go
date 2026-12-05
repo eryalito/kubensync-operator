@@ -1,34 +1,20 @@
 package reconciler
 
 import (
-	"regexp"
-
 	automationv1alpha1 "github.com/eryalito/kubensync-operator/api/v1alpha1"
+	"github.com/eryalito/kubensync-operator/internal/kube"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 func namespaceMatchesManagedResource(namespace *corev1.Namespace, managedResource *automationv1alpha1.ManagedResource) (bool, error) {
 	if namespace.DeletionTimestamp != nil {
 		return false, nil
 	}
-	regex, err := regexp.Compile(managedResource.Spec.NamespaceSelector.Regex)
+	selector, err := kube.NewNamespaceSelector(managedResource)
 	if err != nil {
 		return false, err
 	}
-	if !regex.MatchString(namespace.Name) {
-		return false, nil
-	}
-	labelSelector, err := metav1.LabelSelectorAsSelector(&managedResource.Spec.NamespaceSelector.LabelSelector)
-	if err != nil {
-		return false, err
-	}
-	namespaceLabels := labels.Set(namespace.GetLabels())
-	if !labelSelector.Matches(namespaceLabels) {
-		return false, nil
-	}
-	return true, nil
+	return selector.Matches(namespace), nil
 }
 
 // removeResource removes a CreatedResource from the slice if it exists.

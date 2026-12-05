@@ -65,6 +65,8 @@ metrics:
 # [PROMETHEUS]: To enable a ServiceMonitor to export metrics to Prometheus set true
 prometheus:
   enable: false
+  # -- Extra labels for the ServiceMonitor, e.g. `release: kube-prometheus-stack` so the Prometheus `serviceMonitorSelector` matches it.
+  labels: {}
 # [CERT-MANAGER]: To enable cert-manager injection to webhooks set true
 certmanager:
   enable: false

@@ -14,6 +14,7 @@ import (
 
 	automationv1alpha1 "github.com/eryalito/kubensync-operator/api/v1alpha1"
 	"github.com/eryalito/kubensync-operator/internal/kube"
+	"github.com/eryalito/kubensync-operator/internal/metrics"
 	"github.com/go-sprout/sprout"
 	"github.com/go-sprout/sprout/group/all"
 	corev1 "k8s.io/api/core/v1"
@@ -57,13 +58,18 @@ const maxTemplateDocuments = 1024
 
 // nolint:gocyclo // Ignore gocyclo for this line
 func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automationv1alpha1.ManagedResource, namespace *corev1.Namespace) (result *automationv1alpha1.ManagedResource, err error) {
+	defer func() {
+		if err != nil {
+			metrics.ReconcileErrors.WithLabelValues(mrDef.Name, errorStage(err)).Inc()
+		}
+	}()
 	newMRDef := mrDef.DeepCopy()
 	r.ownerRefs = mrOwnerRefs(mrDef)
 
 	matches, err := namespaceMatchesManagedResource(namespace, mrDef)
 	if err != nil {
 		reconcilerLogger.Error(err, "Error matching namespace with managed resource")
-		return nil, err
+		return nil, withStage(metrics.StageNamespaces, err)
 	}
 
 	if !matches && !slices.ContainsFunc(mrDef.Status.CreatedResources, func(c automationv1alpha1.CreatedResource) bool {
@@ -81,7 +87,7 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 		}
 		objs, err = decodeManifests(manifests)
 		if err != nil {
-			return nil, err
+			return nil, withStage(metrics.StageTemplate, err)
 		}
 	}
 
@@ -100,18 +106,19 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 	for _, obj := range objs {
 		ri, err := kube.GetResourceInterfaceForUnstructured(obj, r.RESTMapper, r.DynamicClient)
 		if err != nil {
-			return nil, err
+			return nil, withStage(metrics.StageMapping, err)
 		}
 
 		metadata, ok := obj.Object["metadata"].(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("rendered manifest %s/%s has invalid metadata: expected a mapping", obj.GetAPIVersion(), obj.GetKind())
+			return nil, withStage(metrics.StageTemplate,
+				fmt.Errorf("rendered manifest %s/%s has invalid metadata: expected a mapping", obj.GetAPIVersion(), obj.GetKind()))
 		}
 		metadata["ownerReferences"] = mrOwnerRefs(mrDef)
 		getObj, err := ri.Get(ctx, obj.GetName(), metav1.GetOptions{})
 		if err != nil {
 			if !errors.IsNotFound(err) {
-				return nil, err
+				return nil, withStage(metrics.StageApply, err)
 			}
 		}
 		uid := ""
@@ -124,7 +131,7 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 			reconcilerLoggerDebug.Info("Creating resource", "Namespace", obj.GetNamespace(), "Name", obj.GetName(), "Kind", obj.GetKind(), "ApiVersion", obj.GetAPIVersion())
 			uns, err := ri.Create(ctx, obj, metav1.CreateOptions{})
 			if err != nil {
-				return nil, err
+				return nil, withStage(metrics.StageApply, err)
 			}
 			uid = string(uns.GetUID())
 		} else if !mrDef.Spec.AvoidResourceUpdate {
@@ -134,7 +141,7 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 				reconcilerLoggerDebug.Info("Updating resource", "Namespace", obj.GetNamespace(), "Name", obj.GetName(), "Kind", obj.GetKind(), "ApiVersion", obj.GetAPIVersion())
 				_, err = ri.Update(ctx, obj, metav1.UpdateOptions{})
 				if err != nil {
-					return nil, err
+					return nil, withStage(metrics.StageApply, err)
 				}
 			}
 		}
@@ -166,7 +173,7 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 	// Delete the remaining resources that were created in the previous reconciliation but are not needed anymore.
 	for _, resource := range remainingPrevCreatedResources {
 		// The trigger namespace should be the same, if not, just skip it and keep it as created
-		if resource.TriggerNamespace != namespace.Name || !r.deleteTrackedResource(ctx, resource) {
+		if resource.TriggerNamespace != namespace.Name || !r.deleteTrackedResource(ctx, mrDef.Name, resource) {
 			createdAndUpdatedResourcesList = append(createdAndUpdatedResourcesList, resource)
 		}
 	}
@@ -179,7 +186,7 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 
 // deleteTrackedResource deletes the object of a tracked resource and reports whether it is gone. Deletes are best
 // effort: any other failure is logged and the resource stays tracked, so the delete is retried on the next reconcile.
-func (r *Reconciler) deleteTrackedResource(ctx context.Context, resource automationv1alpha1.CreatedResource) bool {
+func (r *Reconciler) deleteTrackedResource(ctx context.Context, managedResource string, resource automationv1alpha1.CreatedResource) bool {
 	obj := &unstructured.Unstructured{}
 	obj.SetAPIVersion(resource.ApiVersion)
 	obj.SetKind(resource.Kind)
@@ -198,8 +205,31 @@ func (r *Reconciler) deleteTrackedResource(ctx context.Context, resource automat
 		return true
 	default:
 		reconcilerLogger.Error(err, "Error deleting resource, keeping it tracked to retry on the next reconcile", "resource", resource)
+		metrics.DeleteFailures.WithLabelValues(managedResource).Inc()
 		return false
 	}
+}
+
+// stageError tags an error with the reconcile stage it came from, without changing its message.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+
+func (e *stageError) Unwrap() error { return e.err }
+
+func withStage(stage string, err error) error {
+	return &stageError{stage: stage, err: err}
+}
+
+func errorStage(err error) string {
+	var tagged *stageError
+	if stderrors.As(err, &tagged) {
+		return tagged.stage
+	}
+	return metrics.StageOther
 }
 
 // decodeManifests decodes every document of a rendered template.
@@ -268,7 +298,7 @@ func (r *Reconciler) renderTemplateForNamespace(mrDef *automationv1alpha1.Manage
 	var buf bytes.Buffer
 	err = prepared.tmpl.Execute(&buf, data)
 	if err != nil {
-		return "", err
+		return "", withStage(metrics.StageTemplate, err)
 	}
 	return buf.String(), nil
 }
@@ -285,17 +315,17 @@ func (r *Reconciler) prepareTemplate(mrDef *automationv1alpha1.ManagedResource) 
 	err := handler.AddGroups(all.RegistryGroup())
 	if err != nil {
 		reconcilerLogger.Error(err, "Error adding registries")
-		return nil, err
+		return nil, withStage(metrics.StageTemplate, err)
 	}
 
 	tmpl, err := template.New("").Funcs(handler.Build()).Parse(mrDef.Spec.Template.Literal)
 	if err != nil {
-		return nil, err
+		return nil, withStage(metrics.StageTemplate, err)
 	}
 
 	refdata, err := r.getTemplateData(mrDef.Spec.Template.Data)
 	if err != nil {
-		return nil, err
+		return nil, withStage(metrics.StageData, err)
 	}
 
 	r.prepared = &preparedTemplate{uid: mrDef.UID, tmpl: tmpl, data: refdata}

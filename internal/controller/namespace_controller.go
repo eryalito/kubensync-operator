@@ -19,6 +19,7 @@ import (
 
 	automationv1alpha1 "github.com/eryalito/kubensync-operator/api/v1alpha1"
 	"github.com/eryalito/kubensync-operator/internal/kube"
+	"github.com/eryalito/kubensync-operator/internal/metrics"
 	"github.com/eryalito/kubensync-operator/internal/reconciler"
 )
 
@@ -111,13 +112,16 @@ func (r *NamespaceController) reconcileNamespace(ctx context.Context, namespace 
 				Message:            err.Error(),
 				ObservedGeneration: statusMR.Generation,
 			})
-			_ = r.Status().Update(ctx, statusMR)
+			if updateErr := r.Status().Update(ctx, statusMR); updateErr != nil {
+				metrics.ReconcileErrors.WithLabelValues(mrDef.Name, metrics.StageStatus).Inc()
+			}
 			errs = append(errs, fmt.Errorf("ManagedResource %s: %w", mrDef.Name, err))
 			continue
 		}
 		if kube.AreManagedResourcesStatusDifferent(originalMRDef.Status, newMRDef.Status) {
 			namespaceControllerLogger.Info("Updating status", "name", newMRDef.Name)
 			if err := r.Status().Update(ctx, newMRDef); err != nil {
+				metrics.ReconcileErrors.WithLabelValues(mrDef.Name, metrics.StageStatus).Inc()
 				errs = append(errs, fmt.Errorf("ManagedResource %s: %w", mrDef.Name, err))
 			}
 		}
