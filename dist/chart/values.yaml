@@ -5,7 +5,7 @@ controllerManager:
   container:
     image:
       repository: ghcr.io/eryalito/kubensync-operator
-      tag: 0.15.0
+      tag: 0.16.0
     imagePullPolicy: IfNotPresent
     args:
       - "--leader-elect"
@@ -74,4 +74,4 @@ certmanager:
 networkPolicy:
   enable: false
 image:
-  tag: 0.15.0
+  tag: 0.16.0
