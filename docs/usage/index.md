@@ -82,7 +82,7 @@ spec:
     ```
 
 !!! question
-    - `avoidResourceUpdate`: Optional field that changes the default behavior of reconciling existing resources with the desired state. If set to true only non-existing resources will be created an never updated. Default values is `false`. Existing resources are then left untouched: they are not adopted, so they are not deleted with the ManagedResource.
+    - `avoidResourceUpdate`: Optional field that changes the default behavior of reconciling existing resources with the desired state. If set to true only non-existing resources will be created an never updated. Default values is `false`. Existing resources are then left untouched: they are not adopted, so they are not deleted with the ManagedResource, nor when their namespace stops matching or the template stops rendering them, and they are not listed in `status.createdResources`.
     - `namespaceSelector`: Specifies the namespaces where you want to apply the template. You can use a regular expression (regex) to match multiple namespaces or filter them by its labels. Regex and labels are ANDed, the namespaces must match both of them to be selected. If none of them are defined, all namespaces will be selected.
     - `template`: Contains the YAML template that you want to apply to the selected namespaces. You can use Go template syntax to customize the resource based on the namespace.
     - `template.data`: Optional field that read Kubernetes resources and expose their contents to be used in the `template` under `.Data.<name>`. Set `watch: true` on an entry to reconcile the ManagedResource whenever that resource changes, see [watching data](../reference/template-data.md#watching-data).
@@ -91,7 +91,7 @@ spec:
     Resources a ManagedResource creates, and existing resources it updates, get it as their owner, so deleting the ManagedResource deletes them too. Recreating it creates them again from the template, so manual changes made to them are lost. With `avoidResourceUpdate: true` a recreated ManagedResource does not take over existing resources, so they are deleted with the old one and only created again on the next reconcile.
 
 !!! note
-    When a namespace stops matching the `namespaceSelector`, because a label is removed or the namespace is deleted, the resources rendered for it are deleted right away, including cluster-scoped resources and resources in other namespaces.
+    When a namespace stops matching the `namespaceSelector`, because a label is removed or the namespace is deleted, the resources rendered for it are deleted right away, including cluster-scoped resources and resources in other namespaces. Existing resources left untouched by `avoidResourceUpdate: true` are kept.
 
 !!! warning
     A resource that every namespace renders the same way, such as a `ClusterRole` with a fixed name, is tracked under only one of those namespaces. When that namespace stops matching or is deleted, the resource is deleted as well, and it is only created again on the next reconcile of the ManagedResource or of another matching namespace. Until then, anything that references it, such as the RoleBindings of the other namespaces, stops working. Create such shared resources manually, or with a dedicated ManagedResource whose `namespaceSelector` matches a single namespace.

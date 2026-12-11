@@ -168,6 +168,23 @@ data:
 `, name, value)
 }
 
+// createAvoidUpdateManagedResource creates the namespace prefix-0 holding a ConfigMap "existing" with value "team",
+// and a ManagedResource with avoidResourceUpdate that renders literal into that namespace while it has the label team=a.
+func createAvoidUpdateManagedResource(prefix, literal string) (*automationv1alpha1.ManagedResource, ctrl.Request, *corev1.Namespace) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: prefix + "-0", Labels: map[string]string{"team": "a"}}}
+	Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+	existing := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "existing", Namespace: ns.Name},
+		Data:       map[string]string{"value": "team"},
+	}
+	Expect(k8sClient.Create(ctx, existing)).To(Succeed())
+	mr, req := createManagedResource(prefix, 0, literal)
+	mr.Spec.AvoidResourceUpdate = true
+	mr.Spec.NamespaceSelector.LabelSelector.MatchLabels = map[string]string{"team": "a"}
+	Expect(k8sClient.Update(ctx, mr)).To(Succeed())
+	return mr, req, ns
+}
+
 // newReconcilerWithStatusHook returns a reconciler that runs hook once, right before its
 // first status write reaches the API server.
 func newReconcilerWithStatusHook(hook func(name string)) *ManagedResourceReconciler {
@@ -810,6 +827,74 @@ metadata:
 		Expect(mr.Status.CreatedResources).To(Equal(rendered))
 		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(orphan), &corev1.ConfigMap{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("keeps existing resources left untouched by avoidResourceUpdate when their namespace stops matching", func() {
+		r, _ := newCountingReconciler()
+		mr, req, ns := createAvoidUpdateManagedResource("avoid-unmatch",
+			configMapLiteral("existing", "kubensync")+"---\n"+configMapLiteral("created", "kubensync"))
+		for range 2 {
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+			Expect(mr.Status.CreatedResources).To(ConsistOf(HaveField("Name", "created")))
+		}
+		existing := &corev1.ConfigMap{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: "existing"}, existing)).To(Succeed())
+		Expect(existing.OwnerReferences).To(BeEmpty())
+		Expect(existing.Data["value"]).To(Equal("team"))
+
+		By("removing the label and handling only the namespace event")
+		ns.Labels = nil
+		Expect(k8sClient.Update(ctx, ns)).To(Succeed())
+		_, err := newNamespaceController(r).Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns.Name}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+		Expect(mr.Status.CreatedResources).To(BeEmpty())
+		Expect(configMapValue(ns.Name, "existing", "value")()).To(Equal("team"))
+		err = k8sClient.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: "created"}, &corev1.ConfigMap{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("keeps existing resources left untouched by avoidResourceUpdate when the template stops rendering them", func() {
+		r, _ := newCountingReconciler()
+		mr, req, ns := createAvoidUpdateManagedResource("avoid-rename",
+			configMapLiteral("existing", "kubensync")+"---\n"+configMapLiteral("created", "kubensync"))
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("rendering another name instead")
+		Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+		mr.Spec.Template.Literal = configMapLiteral("renamed", "kubensync")
+		Expect(k8sClient.Update(ctx, mr)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+		Expect(mr.Status.CreatedResources).To(ConsistOf(HaveField("Name", "renamed")))
+		Expect(configMapValue(ns.Name, "existing", "value")()).To(Equal("team"))
+		err = k8sClient.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: "created"}, &corev1.ConfigMap{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("stops tracking an existing resource left untouched by avoidResourceUpdate without deleting it", func() {
+		r, _ := newCountingReconciler()
+		mr, req, ns := createAvoidUpdateManagedResource("avoid-upgrade", configMapLiteral("existing", "kubensync"))
+		existing := &corev1.ConfigMap{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: "existing"}, existing)).To(Succeed())
+
+		By("tracking it as earlier versions did")
+		Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+		mr.Status.CreatedResources = []automationv1alpha1.CreatedResource{{
+			ApiVersion: "v1", Kind: "ConfigMap", Name: "existing", Namespace: ns.Name,
+			UID: string(existing.UID), TriggerNamespace: ns.Name,
+		}}
+		Expect(k8sClient.Status().Update(ctx, mr)).To(Succeed())
+
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, mr)).To(Succeed())
+		Expect(mr.Status.CreatedResources).To(BeEmpty())
+		Expect(configMapValue(ns.Name, "existing", "value")()).To(Equal("team"))
 	})
 
 	It("keeps tracking a resource whose delete fails and still deletes the others", func() {
