@@ -153,7 +153,10 @@ func (r *Reconciler) ReconcileNamespaceChange(ctx context.Context, mrDef *automa
 			UID:              uid,
 			TriggerNamespace: namespace.Name,
 		}
-		createdAndUpdatedResourcesList = append(createdAndUpdatedResourcesList, createdObject)
+		// An existing object left untouched by avoidResourceUpdate is not ours: tracking it would get it deleted later.
+		if getObj == nil || !mrDef.Spec.AvoidResourceUpdate || isOwnedBy(getObj, mrDef) {
+			createdAndUpdatedResourcesList = append(createdAndUpdatedResourcesList, createdObject)
+		}
 
 		// remove created resource from the list of previously created resources, so we can delete the ones that are not needed anymore
 		for i, prevResource := range remainingPrevCreatedResources {
@@ -279,6 +282,12 @@ func appendOwnerReference(list []metav1.OwnerReference, ref metav1.OwnerReferenc
 		}
 	}
 	return append(list, ref)
+}
+
+func isOwnedBy(obj *unstructured.Unstructured, mr *automationv1alpha1.ManagedResource) bool {
+	return slices.ContainsFunc(obj.GetOwnerReferences(), func(ref metav1.OwnerReference) bool {
+		return ref.UID == mr.UID
+	})
 }
 
 func (r *Reconciler) renderTemplateForNamespace(mrDef *automationv1alpha1.ManagedResource, namespace *corev1.Namespace) (string, error) {
