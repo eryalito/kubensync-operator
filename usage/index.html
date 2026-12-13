@@ -1391,7 +1391,7 @@ You can read as many secrets or configmaps as you need, even if they are duplica
 <div class="admonition question">
 <p class="admonition-title">Question</p>
 <ul>
-<li><code>avoidResourceUpdate</code>: Optional field that changes the default behavior of reconciling existing resources with the desired state. If set to true only non-existing resources will be created an never updated. Default values is <code>false</code>. Existing resources are then left untouched: they are not adopted, so they are not deleted with the ManagedResource.</li>
+<li><code>avoidResourceUpdate</code>: Optional field that changes the default behavior of reconciling existing resources with the desired state. If set to true only non-existing resources will be created an never updated. Default values is <code>false</code>. Existing resources are then left untouched: they are not adopted, so they are not deleted with the ManagedResource, nor when their namespace stops matching or the template stops rendering them, and they are not listed in <code>status.createdResources</code>.</li>
 <li><code>namespaceSelector</code>: Specifies the namespaces where you want to apply the template. You can use a regular expression (regex) to match multiple namespaces or filter them by its labels. Regex and labels are ANDed, the namespaces must match both of them to be selected. If none of them are defined, all namespaces will be selected.</li>
 <li><code>template</code>: Contains the YAML template that you want to apply to the selected namespaces. You can use Go template syntax to customize the resource based on the namespace.</li>
 <li><code>template.data</code>: Optional field that read Kubernetes resources and expose their contents to be used in the <code>template</code> under <code>.Data.&lt;name&gt;</code>. Set <code>watch: true</code> on an entry to reconcile the ManagedResource whenever that resource changes, see <a href="../reference/template-data/#watching-data">watching data</a>.</li>
@@ -1403,7 +1403,7 @@ You can read as many secrets or configmaps as you need, even if they are duplica
 </div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>When a namespace stops matching the <code>namespaceSelector</code>, because a label is removed or the namespace is deleted, the resources rendered for it are deleted right away, including cluster-scoped resources and resources in other namespaces.</p>
+<p>When a namespace stops matching the <code>namespaceSelector</code>, because a label is removed or the namespace is deleted, the resources rendered for it are deleted right away, including cluster-scoped resources and resources in other namespaces. Existing resources left untouched by <code>avoidResourceUpdate: true</code> are kept.</p>
 </div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
